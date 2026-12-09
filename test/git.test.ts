@@ -671,3 +671,52 @@ test('サブモジュールの変更は "Subproject commit" の一行として�
   assert.equal(restored(added), `Subproject commit ${a}`);
   assert.equal(run(dir, ['--source', '--cached', '--output', '-']).status, 0);
 });
+
+test('--both の対象は Markdown とそれ以外のすべてで、それぞれの基準で取得する', () => {
+  const big = lines(6000, (i) => `line ${i}`);
+  const dir = newRepo({ 'doc.md': 'a\n', 'big.md': big, 'app.ts': 'const a = 1;\n', 'big.ts': big, 'img.png': '\0png', 'pic.md': '\0md' });
+  write(dir, 'doc.md', 'b\n');
+  write(dir, 'big.md', big.replace('line 10\n', 'line 10 changed\n'));
+  write(dir, 'app.ts', 'const a = 2;\n');
+  write(dir, 'big.ts', big.replace('line 10\n', 'line 10 changed\n'));
+  write(dir, 'img.png', '\0png2');
+  write(dir, 'pic.md', '\0md2');
+  sh(dir, 'mv', 'app.ts', 'notes.md');
+  for (const comparison of [{ kind: 'worktree' }, { kind: 'cached' }] as Comparison[]) {
+    if (comparison.kind === 'cached') sh(dir, 'add', '-A');
+    const all = changes(dir, comparison, [], cleanConfig, 'all');
+    // Markdown の対象とソースの対象を合わせたものと一致する（Git の出力順）
+    const parts = [...changes(dir, comparison, ['doc.md', 'big.md', 'notes.md']), ...sourceChanges(dir, comparison)];
+    assert.deepEqual(all.map((f) => f.newPath).sort(), parts.map((f) => f.newPath).concat('pic.md').sort());
+    const byPath = Object.fromEntries(all.map((f) => [f.newPath, f]));
+    // 大きすぎる場合に本文を渡さないのはソースだけ
+    assert.equal(typeof byPath['big.md'].oldText, 'string');
+    assert.equal(byPath['big.ts'].oldText, null);
+    // Markdown のバイナリも、エラーにせず状態だけを返す
+    assert.equal(byPath['pic.md'].binary, true);
+    assert.equal(byPath['img.png'].binary, true);
+    assert.equal(restored(byPath['doc.md']), 'b');
+  }
+  // Markdown だけの表示では、バイナリの Markdown は従来どおりエラー
+  assert.throws(() => changes(dir, { kind: 'cached' }), /バイナリ/);
+});
+
+test('CLI の --both は Markdown とソースを一つのページに出力し、--source とは併用できない', () => {
+  const dir = newRepo({ 'doc.md': 'a\n', 'app.ts': 'const a = 1;\n', 'AppTests.cs': 'class A {}\n' });
+  write(dir, 'doc.md', 'b\n');
+  write(dir, 'app.ts', 'const a = 2;\n');
+  write(dir, 'AppTests.cs', 'class B {}\n');
+  const r = run(dir, ['--both', '--output', '-']);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /<span class="kind-tabs"/);
+  assert.match(r.stdout, /<article class="file" id="file-\d" data-file="\d" data-kind="markdown">\n<header class="file-header">.*<h2>doc\.md<\/h2>/);
+  assert.match(r.stdout, /<article class="file" id="file-\d" data-file="\d" data-kind="source">\n<header class="file-header">.*<h2>app\.ts<\/h2>/);
+  assert.match(r.stdout, /<article class="file" id="file-\d" data-file="\d" data-kind="source" data-test hidden>\n<header class="file-header">.*<h2>AppTests\.cs<\/h2>/);
+  assert.match(r.stdout, /<input type="checkbox" id="split-toggle" checked>/);
+  assert.match(r.stdout, /<input type="checkbox" id="test-toggle" checked>/);
+  assert.match(r.stdout, /<span id="summary">2 ファイル \/ 2 hunks（テスト 1 件を除外）<\/span>/);
+  const both = run(dir, ['--source', '--both', '--output', '-']);
+  assert.equal(both.status, 2);
+  assert.match(both.stderr, /--source と --both は併用できません/);
+  assert.match(run(dir, ['-h']).stdout, /--both/);
+});

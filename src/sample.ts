@@ -70,6 +70,7 @@ const sourceChanges: FileChange[] = [
   { status: 'M', oldPath: 'OrderService.cs', newPath: 'OrderService.cs', oldText: src('before.cs', 'cs'), patch: src('diff.patch', 'cs') },
   { status: 'M', oldPath: 'MainWindow.xaml', newPath: 'MainWindow.xaml', oldText: src('before.xaml', 'xaml'), patch: src('diff.patch', 'xaml') },
   { status: 'M', oldPath: 'settings.json', newPath: 'settings.json', oldText: src('before.json', 'json'), patch: src('diff.patch', 'json') },
+  { status: 'M', oldPath: 'OrderServiceTests.cs', newPath: 'OrderServiceTests.cs', oldText: src('before.cs', 'cs'), patch: src('diff.patch', 'cs') },
   { status: 'M', oldPath: 'Large.cs', newPath: 'Large.cs', oldText: null, patch: src('diff.patch', 'cs') },
   { status: 'M', oldPath: 'large.ts', newPath: 'large.ts', oldText: null, patch: src('diff.patch') },
   { status: 'M', oldPath: 'logo.png', newPath: 'logo.png', oldText: '', patch: '', binary: true },
@@ -78,3 +79,11 @@ const sourceChanges: FileChange[] = [
 ];
 writeFileSync('out/source.html', renderPage(buildDocuments(sourceChanges), loadAssets(), { kind: 'source' }));
 console.error('out/source.html');
+
+// Markdown とソースを一緒に表示するサンプル（--both）
+const md = (name: string): FileChange => ({
+  status: 'M', oldPath: `${name}.md`, newPath: `${name}.md`,
+  oldText: readFileSync(join(fixtures, name, 'before.md'), 'utf8'), patch: readFileSync(join(fixtures, name, 'diff.patch'), 'utf8'),
+});
+writeFileSync('out/both.html', renderPage(buildDocuments([md('basic'), ...sourceChanges.filter((c) => ['app.ts', 'OrderService.cs', 'OrderServiceTests.cs'].includes(c.newPath!)), md('table-code')]), loadAssets(), { kind: 'both' }));
+console.error('out/both.html');

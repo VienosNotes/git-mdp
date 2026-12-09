@@ -40,7 +40,7 @@ CLI が出力するものと同じ HTML（一つの完結した文書）を文�
 | 項目 | 内容 |
 |---|---|
 | `title` | 省略可。HTML の `<title>` に使う。省略時はファイル名またはファイル数 |
-| `kind` | 省略可。`markdown`（既定）または `source`。`source` ではレンダリングせず、全行を行番号付きで表示する（[PLAN-SOURCE.md](../PLAN-SOURCE.md)） |
+| `kind` | 省略可。`markdown`（既定）・`source`・`both`。`source` ではレンダリングせず、全行を行番号付きで表示する（[PLAN-SOURCE.md](../PLAN-SOURCE.md)）。`both` では Markdown とそれ以外のファイルを一緒に渡し、ファイルごとに表示方法を決める（変更前後のどちらかが Markdown なら Markdown）。ページ内のタブで表示するファイルの種類を切り替えられる |
 | `files` | 表示する変更ファイルの一覧。この順で表示する |
 | `status` | `A`（追加）・`D`（削除）・`M`（変更）・`R`（リネーム） |
 | `oldPath` | 変更前のパス。追加では `null` |

@@ -4,6 +4,7 @@ import { realpathSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import type { FileChange } from './changes.js';
 import { parsePatch } from './diff.js';
+import { isMarkdown, isMarkdownChange } from './paths.js';
 
 export class GitError extends Error {}
 
@@ -84,10 +85,8 @@ function resolveComparison(root: string, comparison: Comparison): { source: stri
   return { source: '', revisions: [] };
 }
 
-const isMarkdown = (path: string | null) => path !== null && /\.(md|markdown)$/i.test(path);
-
-// 'markdown' は Markdown のファイル、'source' はそれ以外のファイルを対象にする（--source）
-export type Target = 'markdown' | 'source';
+// 'markdown' は Markdown のファイル、'source' はそれ以外のファイル（--source）、'all' はすべてのファイル（--both）を対象にする
+export type Target = 'markdown' | 'source' | 'all';
 
 // ソースの表示で、全文を表示せず hunk だけを表示するファイルの大きさ（変更前または変更後）
 const LARGE_LINES = 5000;
@@ -117,7 +116,7 @@ function isLarge(oldText: string, patch: string): boolean {
 
 // リネーム検出は全体に対して行い、その後で変更前後どちらかのパスで絞り込む
 export function collectFileDiffs(root: string, comparison: Comparison, paths: string[] = [], target: Target = 'markdown'): ChangedFile[] {
-  const isTarget = (path: string | null) => path !== null && isMarkdown(path) === (target === 'markdown');
+  const isTarget = (path: string | null) => path !== null && (target === 'all' || isMarkdown(path) === (target === 'markdown'));
   const { source, revisions } = resolveComparison(root, comparison);
   const args = ['diff', ...DIFF_OPTIONS, ...revisions];
   const fields = git([...args, '--name-status', '-z', '--'], root).split('\0');
@@ -137,7 +136,7 @@ export function collectFileDiffs(root: string, comparison: Comparison, paths: st
   }
   // Markdown は変更前後のどちらかが Markdown なら対象。ソースはそれ以外のすべて
   const selected = (c: typeof changes[number]) =>
-    (target === 'markdown' ? isMarkdown(c.oldPath) || isMarkdown(c.newPath) : !isMarkdown(c.oldPath) && !isMarkdown(c.newPath)) &&
+    (target === 'all' || isMarkdownChange(c.oldPath, c.newPath) === (target === 'markdown')) &&
     (matchesPaths(c.oldPath, paths) || matchesPaths(c.newPath, paths));
   // 競合中は diff に現れない場合もあるため、index を別途調べる
   const conflictPaths = new Set<string>();
@@ -167,9 +166,12 @@ export function collectFileDiffs(root: string, comparison: Comparison, paths: st
       throw new GitError(`未対応の変更種別です: ${c.status} ${c.newPath ?? c.oldPath}`);
     }
     const status = c.status as ChangedFile['status'];
+    // ソースとして表示するファイル。'all' では Markdown 以外のファイル
+    const asSource = target === 'source' || (target === 'all' && !isMarkdownChange(c.oldPath, c.newPath));
     if (/^(Binary files .* differ|GIT binary patch)$/m.test(patches[i])) {
-      // ソースではバイナリも珍しくないため、エラーにせず状態だけを表示する
-      if (target === 'source') {
+      // ソースではバイナリも珍しくないため、エラーにせず状態だけを表示する。
+      // 'all' では、Markdown のバイナリも、ほかのファイルの表示を妨げないよう状態だけを表示する
+      if (target !== 'markdown') {
         result.push({ ...c, status, oldText: '', patch: '', binary: true });
         return;
       }
@@ -184,12 +186,12 @@ export function collectFileDiffs(root: string, comparison: Comparison, paths: st
     }
     const blob = `${source}:${c.oldPath}`;
     // 大きすぎる変更前の本文は読み込まない
-    if (target === 'source' && c.oldPath !== null && Number(git(['cat-file', '-s', blob], root)) > LARGE_BYTES) {
+    if (asSource && c.oldPath !== null && Number(git(['cat-file', '-s', blob], root)) > LARGE_BYTES) {
       result.push({ ...c, status, oldText: null, patch: patches[i] });
       return;
     }
     const oldText = c.oldPath === null ? '' : git(['cat-file', 'blob', blob], root);
-    const large = target === 'source' && isLarge(oldText, patches[i]);
+    const large = asSource && isLarge(oldText, patches[i]);
     result.push({ ...c, status, oldText: large ? null : oldText, patch: patches[i] });
   });
   return result;
