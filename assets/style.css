@@ -66,6 +66,13 @@ body {
 #current-file { flex: 1 1 120px; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hunk-nav { display: flex; gap: 4px; }
 .hunk-nav button { font: inherit; padding: 2px 8px; cursor: pointer; }
+.kind-tabs { display: flex; }
+.kind-tabs button { font: inherit; padding: 2px 10px; cursor: pointer; border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
+.kind-tabs button + button { border-left: none; }
+.kind-tabs button:first-child { border-radius: 4px 0 0 4px; }
+.kind-tabs button:last-child { border-radius: 0 4px 4px 0; }
+.kind-tabs button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+#no-files { color: var(--muted); padding-left: var(--gutter); }
 
 /* 最後の hunk もツールバーの直下までスクロールできるよう、末尾に余白を設ける */
 main { max-width: 960px; margin: 0 auto; padding: 16px 16px 80vh; }

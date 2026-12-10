@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-// git md-diff：Markdown（--source ではそれ以外）の差分を全文の HTML で表示する
+// git md-diff：Markdown（--source ではそれ以外、--both ではすべて）の差分を全文の HTML で表示する
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { loadAssets } from './assets.js';
 import { openBrowser } from './browser.js';
 import { buildDocuments } from './changes.js';
-import { repoRoot, toRepoPath, collectFileDiffs, type Comparison } from './git.js';
-import { renderPage } from './render.js';
+import { repoRoot, toRepoPath, collectFileDiffs, type Comparison, type Target } from './git.js';
+import { renderPage, type PageKind } from './render.js';
 
 class UsageError extends Error {}
 
@@ -15,6 +15,7 @@ const HELP = `使い方: git md-diff [--cached | <リビジョン> | <base>...<t
 
 Markdown 文書の差分を、レンダリングした HTML で表示する。
 --source を指定すると、Markdown 以外のファイルの差分を、行番号付きの全文で表示する。
+--both を指定すると、両方を一つのページに表示し、タブで切り替えられるようにする。
 
 比較対象:
   （指定なし）        index と作業ツリー
@@ -29,6 +30,7 @@ Markdown 文書の差分を、レンダリングした HTML で表示する。
   --no-open           ブラウザを起動しない。一時ファイルの場合はそのパスを標準出力に出す
   --css <ファイル>    標準 CSS の後ろに追加する CSS
   --source            Markdown 以外のファイルを対象にする
+  --both              Markdown とそれ以外のファイルの両方を対象にする
   -h, --help          この説明を表示する
 
 出力先を省略すると一時ファイルに保存し、既定のブラウザで開く。一時ファイルは削除しない。
@@ -39,7 +41,7 @@ interface Options {
   output?: string;
   open?: boolean;
   css?: string;
-  source: boolean;
+  kind: PageKind;
   paths: string[];
   comparison: Comparison;
 }
@@ -52,7 +54,7 @@ function parseArgs(argv: string[]): Options {
   let css: string | undefined;
   let open: boolean | undefined;
   let help = false;
-  let source = false;
+  let kind: PageKind | undefined;
   let cached = false;
   let revision: string | undefined;
   // 値を取るオプション。二回指定は誤りとする
@@ -73,8 +75,10 @@ function parseArgs(argv: string[]): Options {
       open = a === '--open';
     } else if (a === '-h' || a === '--help') {
       help = true;
-    } else if (a === '--source') {
-      source = true;
+    } else if (a === '--source' || a === '--both') {
+      const k = a === '--source' ? 'source' : 'both';
+      if (kind !== undefined && kind !== k) throw new UsageError('--source と --both は併用できません');
+      kind = k;
     } else if (a === '--cached') {
       cached = true;
     } else if (!a.startsWith('-')) {
@@ -96,7 +100,7 @@ function parseArgs(argv: string[]): Options {
       comparison = { kind: 'three-dot', base: parts[0], tip: parts[1] };
     } else comparison = { kind: 'revision', ref: revision };
   }
-  return { help, output, open, css, source, paths, comparison };
+  return { help, output, open, css, kind: kind ?? 'markdown', paths, comparison };
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -118,12 +122,13 @@ async function main(argv: string[]): Promise<number> {
   }
   const root = repoRoot(cwd);
   const paths = opts.paths.map((path) => toRepoPath(root, cwd, path));
-  const files = collectFileDiffs(root, opts.comparison, paths, opts.source ? 'source' : 'markdown');
+  const target: Target = opts.kind === 'both' ? 'all' : opts.kind;
+  const files = collectFileDiffs(root, opts.comparison, paths, target);
   if (files.length === 0) {
     console.error('差分はありません');
     return 0;
   }
-  const html = renderPage(buildDocuments(files), loadAssets(), { customCss: css, kind: opts.source ? 'source' : 'markdown' });
+  const html = renderPage(buildDocuments(files), loadAssets(), { customCss: css, kind: opts.kind });
   if (opts.output === '-') {
     // head などで読み取り側が先に閉じても、エラーを表示せずに終わる
     process.stdout.on('error', (e: NodeJS.ErrnoException) => {

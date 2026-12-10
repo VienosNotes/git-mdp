@@ -9,7 +9,8 @@ declare const __MD_DIFF_JS__: string;
 
 export interface DiffData {
   title?: string;
-  kind?: 'markdown' | 'source'; // 省略時は markdown
+  // 省略時は markdown。both では Markdown とそれ以外のファイルを一緒に渡し、ページ内のタブで切り替える
+  kind?: 'markdown' | 'source' | 'both';
   files: FileChange[];
 }
 

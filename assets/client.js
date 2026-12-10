@@ -4,15 +4,18 @@
   const popup = document.getElementById('popup');
   const toggle = document.getElementById('mode-toggle');
   const splitToggle = document.getElementById('split-toggle');
+  const testToggle = document.getElementById('test-toggle');
+  const kindTabs = [...document.querySelectorAll('.kind-tabs button')];
   const MODE_LABEL = { merged: '統合表示', new: '更新後のみ' };
   const MARK_HEIGHT = 18;
   let mode = 'merged';
   let pinned = null; // 固定中のファイル番号と hunk 番号
   let hideTimer = 0;
 
-  // ソースの表示には「変更行を独立して表示」がなく、本文は分割ありの 1 通りだけ
+  // ソースの本文は変更行の分割によらず 1 通りで、data-split を持たない
   const split = () => String(splitToggle ? splitToggle.checked : true);
-  const docOf = (file) => file.querySelector(`.doc[data-mode="${mode}"][data-split="${split()}"]`);
+  const shownDoc = (doc) => doc.dataset.mode === mode && (doc.dataset.split === undefined || doc.dataset.split === split());
+  const docOf = (file) => [...file.querySelectorAll('.doc')].find(shownDoc);
 
   // マークを置く候補の要素と、その行範囲
   function candidates(doc) {
@@ -49,7 +52,7 @@
     const fileIndex = Number(file.dataset.file);
     const hunks = data.files[fileIndex].hunks;
     const doc = docOf(file);
-    if (!doc || file.classList.contains('collapsed')) return;
+    if (!doc || file.hidden || file.classList.contains('collapsed')) return;
     const gutter = doc.querySelector('.gutter');
     gutter.textContent = '';
     const base = doc.getBoundingClientRect().top;
@@ -166,7 +169,7 @@
   function setMode(m) {
     mode = m;
     for (const doc of document.querySelectorAll('.doc')) {
-      doc.hidden = doc.dataset.mode !== mode || doc.dataset.split !== split();
+      doc.hidden = !shownDoc(doc);
     }
     toggle.textContent = `表示: ${MODE_LABEL[m]}（切り替え）`;
     document.body.dataset.mode = m;
@@ -187,7 +190,7 @@
   // 表示位置にあるファイル名と、前後の hunk ボタンの状態を更新する
   function updateNav() {
     let current = null;
-    for (const file of document.querySelectorAll('.file')) {
+    for (const file of document.querySelectorAll('.file:not([hidden])')) {
       if (file.getBoundingClientRect().top > viewTop()) break;
       current = file;
     }
@@ -215,8 +218,43 @@
     nextButton.disabled = !marks.some((m) => m.getBoundingClientRect().top > viewTop() + 2);
   }
 
-  // 表示中の本文のマーク（文書順）。折りたたんだファイルは含めない
-  const visibleMarks = () => [...document.querySelectorAll('.file:not(.collapsed) .doc:not([hidden]) .mark')];
+  // 表示中の本文のマーク（文書順）。折りたたんだファイルと、絞り込みで隠したファイルは含めない
+  const visibleMarks = () => [...document.querySelectorAll('.file:not(.collapsed):not([hidden]) .doc:not([hidden]) .mark')];
+
+  // 表示するファイルの絞り込み。テストファイルの除外と、ファイルの種類のタブ（--both）
+  const summary = document.getElementById('summary');
+  const noFiles = document.getElementById('no-files');
+  let kind = 'all';
+  function applyFilter() {
+    let files = 0;
+    let hunks = 0;
+    let tests = 0;
+    for (const file of document.querySelectorAll('.file')) {
+      const inKind = kind === 'all' || file.dataset.kind === kind;
+      const excluded = file.dataset.test !== undefined && testToggle !== null && testToggle.checked;
+      file.hidden = !inKind || excluded;
+      fileList.querySelector(`li[data-file="${file.dataset.file}"]`).hidden = file.hidden;
+      if (inKind && excluded) tests++;
+      if (!file.hidden) {
+        files++;
+        hunks += data.files[Number(file.dataset.file)].hunks.length;
+      }
+    }
+    // render.ts の summaryText と同じ形にする
+    summary.textContent = `${files} ファイル / ${hunks} hunks${tests > 0 ? `（テスト ${tests} 件を除外）` : ''}`;
+    noFiles.hidden = files > 0;
+    for (const tab of kindTabs) tab.setAttribute('aria-pressed', String(tab.dataset.kind === kind));
+    unpin();
+    layout();
+    updateNav();
+  }
+  testToggle?.addEventListener('change', applyFilter);
+  for (const tab of kindTabs) {
+    tab.addEventListener('click', () => {
+      kind = tab.dataset.kind;
+      applyFilter();
+    });
+  }
 
   // マークがツールバーのすぐ下に来るようにスクロールし、対応する本文を一時的に強調する
   function jump(forward) {

@@ -49,3 +49,16 @@ test('ブラウザ用 JS がソースの表示でも CLI と同じ HTML を生�
   assert.match(html, /class="hljs-keyword"/);
   assert.equal(html, renderPage(buildDocuments(files), loadAssets(), { kind: 'source' }));
 });
+
+test('ブラウザ用 JS が --both でも CLI と同じ HTML を生成する', () => {
+  const src = (f: string) => readFileSync(join('fixtures-source', 'cs', f), 'utf8');
+  const cs = (path: string): FileChange => ({ status: 'M', oldPath: path, newPath: path, oldText: src('before.cs'), patch: src('diff.patch') });
+  const files: FileChange[] = [
+    { status: 'M', oldPath: 'doc.md', newPath: 'doc.md', oldText: '# 見出し\n\n本文\n', patch: '@@ -3 +3 @@\n-本文\n+本文の変更\n' },
+    cs('OrderService.cs'),
+    cs('OrderServiceTests.cs'),
+  ];
+  const html = web.renderMarkdownDiff({ kind: 'both', files });
+  assert.match(html, /<span class="kind-tabs"/);
+  assert.equal(html, renderPage(buildDocuments(files), loadAssets(), { kind: 'both' }));
+});

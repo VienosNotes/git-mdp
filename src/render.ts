@@ -3,6 +3,7 @@ import MarkdownIt from 'markdown-it';
 import type Token from 'markdown-it/lib/token.mjs';
 import type { DocLine, FileDiff, LineKind } from './diff.js';
 import { highlightFile } from './highlight.js';
+import { isMarkdownChange, isTestFile } from './paths.js';
 
 export type Mode = 'merged' | 'new';
 
@@ -255,15 +256,32 @@ export interface PageOptions {
   // 標準 CSS の後ろに埋め込み、色やフォントを上書きできるようにする
   customCss?: string;
   title?: string;
-  // 'source' ではソースとして表示し、「変更行を独立して表示」を出さない
-  kind?: 'markdown' | 'source';
+  // 'source' ではソースとして表示し、「変更行を独立して表示」を出さない。
+  // 'both' ではファイルごとに Markdown かソースかを判定し、表示するファイルの種類を切り替えるタブを出す
+  kind?: PageKind;
+}
+
+export type PageKind = 'markdown' | 'source' | 'both';
+
+// ファイルの表示方法。'both' では変更前後のどちらかが Markdown なら Markdown
+function fileKind(file: FileDiff, kind: PageKind): 'markdown' | 'source' {
+  if (kind !== 'both') return kind;
+  return isMarkdownChange(file.change?.oldPath ?? file.path, file.change?.newPath ?? file.path) ? 'markdown' : 'source';
+}
+
+// ツールバーの件数の表示。client.js の summary と同じ形にする
+function summaryText(files: number, hunks: number, tests: number): string {
+  return `${files} ファイル / ${hunks} hunks${tests > 0 ? `（テスト ${tests} 件を除外）` : ''}`;
 }
 
 // Node とブラウザのどちらでも動くよう、ファイルの読み込みなどは行わない
 export function renderPage(input: FileDiff | FileDiff[], assets: Assets, options: PageOptions = {}): string {
   const { customCss } = options;
-  const source = options.kind === 'source';
+  const pageKind = options.kind ?? 'markdown';
   const files = Array.isArray(input) ? input : [input];
+  const isSource = (file: FileDiff) => fileKind(file, pageKind) === 'source';
+  // テストファイルは既定で除外する（チェックボックスで表示できる）
+  const isTest = (file: FileDiff) => isTestFile(file.path);
   const esc = md.utils.escapeHtml;
   const labels = { A: '追加', D: '削除', M: '変更', R: 'リネーム' };
   const statusOf = (file: FileDiff) => file.change?.status ?? 'M';
@@ -285,25 +303,30 @@ export function renderPage(input: FileDiff | FileDiff[], assets: Assets, options
   // JSON 内の "<" をエスケープし、"</script>" や "<!--" で HTML の構造が壊れないようにする
   const json = JSON.stringify(data).replace(/</g, '\\u003c');
   const { css, js } = assets;
-  // 既定は統合表示で、変更行を独立して表示する
-  const section = (file: FileDiff, mode: Mode, split: boolean) =>
-    `<section class="doc" data-mode="${mode}" data-split="${split}"${mode === 'merged' && split ? '' : ' hidden'}>
+  // 既定は統合表示で、変更行を独立して表示する。
+  // ソースには段落がないため、変更行の分割の有無によらず同じ本文を表示する（data-split を持たない）
+  const section = (file: FileDiff, mode: Mode, split: boolean) => {
+    const source = isSource(file);
+    return `<section class="doc" data-mode="${mode}"${source ? '' : ` data-split="${split}"`}${mode === 'merged' && split ? '' : ' hidden'}>
 <div class="gutter"></div>
 <div class="${source ? 'source-body' : 'markdown-body'}">
 ${source ? renderSource(file, mode) : renderBody(file, mode, split)}</div>
 <div class="doc-end"></div>
 </section>`;
+  };
+  // 表示するファイルの絞り込みに使う属性。'both' ではファイルの種類、テストファイルには data-test を付ける
+  const fileAttrs = (file: FileDiff) =>
+    `${pageKind === 'both' ? ` data-kind="${fileKind(file, pageKind)}"` : ''}${isTest(file) ? ' data-test hidden' : ''}`;
   const document = (file: FileDiff, i: number) => {
     const status = statusOf(file);
     const stateOnly = (status === 'R' && file.hunks.length === 0) || file.view === 'binary';
     const note = file.view === 'binary' ? 'バイナリファイルのため表示しません。'
       : file.view === 'hunks' ? 'ファイルが大きいため、差分の前後だけを表示しています。'
       : stateOnly ? '本文の変更はありません。' : file.lines.length === 0 ? '空のファイルです。' : '';
-    // ソースには段落がないため、変更行の分割の有無で本文は変わらない
-    const sections = source
+    const sections = isSource(file)
       ? section(file, 'merged', true) + section(file, 'new', true)
       : section(file, 'merged', true) + section(file, 'merged', false) + section(file, 'new', true) + section(file, 'new', false);
-    return `<article class="file${collapsed(file) ? ' collapsed' : ''}" id="file-${i}" data-file="${i}">
+    return `<article class="file${collapsed(file) ? ' collapsed' : ''}" id="file-${i}" data-file="${i}"${fileAttrs(file)}>
 <header class="file-header">${collapseButton(file)}<h2>${esc(file.path)}</h2><span class="file-status">${labels[status]}</span><span class="hunk-count">${file.hunks.length} hunks</span></header>
 ${note ? `<p class="file-note">${note}</p>` : ''}
 ${stateOnly ? '' : sections}
@@ -314,7 +337,12 @@ ${stateOnly ? '' : sections}
   const collapseButton = (file: FileDiff) => collapsed(file)
     ? '<button type="button" class="collapse-toggle" aria-expanded="false" aria-label="展開する">▶</button>'
     : '<button type="button" class="collapse-toggle" aria-expanded="true" aria-label="折りたたむ">▼</button>';
-  const hunkCount = files.reduce((sum, file) => sum + file.hunks.length, 0);
+  const shown = files.filter((file) => !isTest(file));
+  const tests = files.length - shown.length;
+  const hunkCount = shown.reduce((sum, file) => sum + file.hunks.length, 0);
+  const tabs = pageKind !== 'both' ? '' : `<span class="kind-tabs" role="group" aria-label="表示するファイル">${
+    ([['all', 'すべて'], ['markdown', 'ドキュメント'], ['source', 'ソース']] as const)
+      .map(([k, label]) => `<button type="button" data-kind="${k}" aria-pressed="${k === 'all'}">${label}</button>`).join('')}</span>\n`;
   const title = options.title ?? (files.length === 1 ? files[0].path : `${files.length} ファイル`);
   return `<!doctype html>
 <html lang="ja">
@@ -330,15 +358,17 @@ ${customCss}
 </head>
 <body>
 <header class="toolbar">
-<span>${files.length} ファイル / ${hunkCount} hunks</span>
+<span id="summary">${summaryText(shown.length, hunkCount, tests)}</span>
 <span id="current-file" aria-live="polite"></span>
 <span class="hunk-nav"><button type="button" id="prev-hunk">◀ 前の hunk</button><button type="button" id="next-hunk">次の hunk ▶</button></span>
-${source ? '' : '<label><input type="checkbox" id="split-toggle" checked> 変更行を独立して表示</label>\n'}<button type="button" id="mode-toggle"></button>
+${tabs}${files.some((file) => !isSource(file)) ? '<label><input type="checkbox" id="split-toggle" checked> 変更行を独立して表示</label>\n' : ''}${
+  tests > 0 ? '<label><input type="checkbox" id="test-toggle" checked> テストを除外</label>\n' : ''}<button type="button" id="mode-toggle"></button>
 </header>
 <nav class="file-list" aria-label="変更ファイル"><ul>
-${files.map((file, i) => `<li data-file="${i}"${collapsed(file) ? ' class="collapsed"' : ''}><a href="#file-${i}">${esc(file.path)}</a> <span class="file-status">${labels[statusOf(file)]}</span></li>`).join('\n')}
+${files.map((file, i) => `<li data-file="${i}"${collapsed(file) ? ' class="collapsed"' : ''}${fileAttrs(file)}><a href="#file-${i}">${esc(file.path)}</a> <span class="file-status">${labels[statusOf(file)]}</span></li>`).join('\n')}
 </ul></nav>
 <main>
+<p id="no-files"${shown.length > 0 ? ' hidden' : ''}>表示するファイルがありません。</p>
 ${files.map(document).join('\n')}
 </main>
 <div id="popup" hidden></div>
